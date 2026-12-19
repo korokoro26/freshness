@@ -1,0 +1,1140 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <!-- safe-area対応・ダブルタップズーム抑制のためviewportを最適化 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#F2F2F7" />
+  <!-- iOS PWA（ホーム画面追加時のスタンドアロン起動）設定 -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="鮮度管理" />
+  <title>鮮度管理</title>
+
+  <!-- Tailwind CSS (CDN) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons (CDN) -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- バーコード読み取りライブラリ html5-qrcode (CDN) -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+  <style>
+    /* Apple HIG準拠のベーススタイル・ライトモード固定 */
+    :root {
+      --ios-bg: #F2F2F7;
+      --ios-card: #FFFFFF;
+      --ios-blue: #007AFF;
+      --ios-red: #FF3B30;
+      --ios-orange: #FF9500;
+      --ios-green: #34C759;
+      --ios-separator: rgba(60, 60, 67, 0.12);
+    }
+
+    * {
+      -webkit-tap-highlight-color: transparent;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--ios-bg);
+      color: #1C1C1E;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif;
+      /* ダブルタップズーム・長押し選択の無効化 */
+      touch-action: manipulation;
+      -webkit-user-select: none;
+      user-select: none;
+      overscroll-behavior-y: none;
+    }
+
+    /* 入力欄のみテキスト選択を許可 */
+    input, textarea {
+      -webkit-user-select: text;
+      user-select: text;
+      font-size: 16px; /* iOS Safariの自動ズーム防止 */
+    }
+
+    /* ノッチ・ホームバーを考慮したSafe Area余白 */
+    .safe-top {
+      padding-top: max(12px, env(safe-area-inset-top));
+    }
+    .safe-bottom {
+      padding-bottom: max(12px, env(safe-area-inset-bottom));
+    }
+
+    /* iOS風すりガラス効果 */
+    .ios-glass {
+      background: rgba(249, 249, 249, 0.85);
+      -webkit-backdrop-filter: saturate(180%) blur(20px);
+      backdrop-filter: saturate(180%) blur(20px);
+    }
+
+    /* 最低44pxのタップ領域を保証 */
+    .tap-target {
+      min-width: 44px;
+      min-height: 44px;
+    }
+
+    /* スキャナー枠の調整 */
+    #qr-reader {
+      border: none !important;
+      width: 100% !important;
+    }
+    #qr-reader video {
+      object-fit: cover !important;
+      border-radius: 14px;
+    }
+
+    /* モーダルアニメーション */
+    @keyframes slideUp {
+      from { transform: translateY(100%); opacity: 0.6; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    .animate-slide-up {
+      animation: slideUp 0.24s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center">
+
+  <!-- アプリ全体コンテナ（スマホ最適化＆PC中央表示） -->
+  <div class="w-full max-w-md min-h-screen flex flex-col relative pb-28">
+
+    <!-- ヘッダー -->
+    <header class="sticky top-0 z-20 ios-glass border-b border-black/[0.06] safe-top px-4 pb-3">
+      <div class="flex items-center justify-between">
+        <div>
+          <h1 id="header-title" class="text-[22px] font-bold tracking-tight text-[#1C1C1E]">本日撤去</h1>
+          <p id="header-subtitle" class="text-[13px] font-medium text-[#8E8E93] mt-0.5"></p>
+        </div>
+        <!-- 視認性低めのバージョン表記 -->
+        <span class="text-[10px] font-medium text-gray-400/50 tracking-wider select-none">v1.1</span>
+      </div>
+    </header>
+
+    <!-- メインコンテンツ領域 -->
+    <main class="flex-1 px-4 pt-4 space-y-4">
+
+      <!-- ビュー1: 本日撤去（ホーム） -->
+      <section id="view-today" class="space-y-4">
+        <!-- サマリーバッジ（要撤去件数） -->
+        <div class="grid grid-cols-2 gap-3">
+          <div class="bg-white rounded-2xl p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] flex items-center justify-between">
+            <div>
+              <div class="text-[12px] font-semibold text-[#8E8E93]">要撤去</div>
+              <div id="count-alert" class="text-[28px] font-bold text-[#FF3B30] leading-tight mt-0.5">0</div>
+            </div>
+            <div class="w-10 h-10 rounded-full bg-[#FF3B30]/10 flex items-center justify-center text-[#FF3B30]">
+              <i data-lucide="alert-circle" class="w-5 h-5"></i>
+            </div>
+          </div>
+          <div class="bg-white rounded-2xl p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] flex items-center justify-between">
+            <div>
+              <div class="text-[12px] font-semibold text-[#8E8E93]">撤去済</div>
+              <div id="count-done" class="text-[28px] font-bold text-[#34C759] leading-tight mt-0.5">0</div>
+            </div>
+            <div class="w-10 h-10 rounded-full bg-[#34C759]/10 flex items-center justify-center text-[#34C759]">
+              <i data-lucide="check-circle-2" class="w-5 h-5"></i>
+            </div>
+          </div>
+        </div>
+
+        <!-- 期限超過（未撤去）リスト -->
+        <div id="section-overdue" class="hidden space-y-2">
+          <div class="flex items-center gap-1.5 px-1">
+            <span class="w-2 h-2 rounded-full bg-[#FF3B30]"></span>
+            <h2 class="text-[13px] font-semibold text-[#FF3B30]">期限超過（未撤去）</h2>
+          </div>
+          <div id="list-overdue" class="space-y-2"></div>
+        </div>
+
+        <!-- 本日撤去リスト -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between px-1">
+            <div class="flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-[#FF9500]"></span>
+              <h2 class="text-[13px] font-semibold text-[#636366]">本日撤去</h2>
+            </div>
+          </div>
+          <div id="list-today" class="space-y-2"></div>
+        </div>
+
+        <!-- 本日撤去済みリスト -->
+        <div id="section-today-done" class="hidden space-y-2 pt-2">
+          <div class="flex items-center gap-1.5 px-1">
+            <span class="w-2 h-2 rounded-full bg-[#34C759]"></span>
+            <h2 class="text-[13px] font-semibold text-[#8E8E93]">撤去済み</h2>
+          </div>
+          <div id="list-today-done" class="space-y-2"></div>
+        </div>
+      </section>
+
+      <!-- ビュー2: カレンダー管理 -->
+      <section id="view-calendar" class="hidden space-y-4">
+        <!-- カレンダーカード -->
+        <div class="bg-white rounded-2xl p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+          <!-- 月切り替えバー -->
+          <div class="flex items-center justify-between mb-3">
+            <button id="cal-prev" class="tap-target flex items-center justify-center rounded-xl text-[#007AFF] active:bg-black/5">
+              <i data-lucide="chevron-left" class="w-5 h-5"></i>
+            </button>
+            <div class="flex items-center gap-2">
+              <span id="cal-month-label" class="text-[16px] font-bold text-[#1C1C1E]"></span>
+              <button id="cal-today-btn" class="px-2.5 py-1 text-[12px] font-semibold rounded-full bg-[#007AFF]/10 text-[#007AFF] active:opacity-70">
+                今日
+              </button>
+            </div>
+            <button id="cal-next" class="tap-target flex items-center justify-center rounded-xl text-[#007AFF] active:bg-black/5">
+              <i data-lucide="chevron-right" class="w-5 h-5"></i>
+            </button>
+          </div>
+
+          <!-- 曜日ヘッダー -->
+          <div class="grid grid-cols-7 text-center text-[11px] font-semibold text-[#8E8E93] mb-1">
+            <div class="text-[#FF3B30]">日</div>
+            <div>月</div>
+            <div>火</div>
+            <div>水</div>
+            <div>木</div>
+            <div>金</div>
+            <div class="text-[#007AFF]">土</div>
+          </div>
+
+          <!-- 日付グリッド -->
+          <div id="cal-grid" class="grid grid-cols-7 gap-y-1 text-center"></div>
+        </div>
+
+        <!-- 選択日の商品一覧 -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between px-1">
+            <h2 id="cal-selected-label" class="text-[14px] font-bold text-[#1C1C1E]"></h2>
+            <button id="cal-add-for-date" class="tap-target px-3 flex items-center gap-1 text-[13px] font-semibold text-[#007AFF] rounded-xl active:bg-black/5">
+              <i data-lucide="plus" class="w-4 h-4"></i>
+              <span>登録</span>
+            </button>
+          </div>
+          <div id="cal-day-list" class="space-y-2"></div>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- ボトムタブバー（Apple HIG準拠・中央スキャンボタン） -->
+    <nav class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md z-30 ios-glass border-t border-black/[0.08] safe-bottom">
+      <div class="grid grid-cols-3 items-center px-2 pt-1.5">
+        <!-- 本日撤去タブ -->
+        <button id="tab-today" class="tap-target flex flex-col items-center justify-center gap-0.5 text-[#007AFF] transition-colors">
+          <div class="relative">
+            <i data-lucide="clipboard-check" class="w-6 h-6"></i>
+            <span id="tab-badge" class="hidden absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#FF3B30] text-white text-[10px] font-bold flex items-center justify-center">0</span>
+          </div>
+          <span class="text-[10px] font-semibold">撤去</span>
+        </button>
+
+        <!-- 中央: バーコードスキャン登録ボタン -->
+        <div class="flex justify-center -mt-4">
+          <button id="btn-open-scan" aria-label="バーコードスキャン" class="w-14 h-14 rounded-full bg-[#007AFF] text-white shadow-[0_6px_16px_rgba(0,122,255,0.35)] flex items-center justify-center active:scale-95 transition-transform">
+            <i data-lucide="scan-barcode" class="w-7 h-7"></i>
+          </button>
+        </div>
+
+        <!-- カレンダータブ -->
+        <button id="tab-calendar" class="tap-target flex flex-col items-center justify-center gap-0.5 text-[#8E8E93] transition-colors">
+          <i data-lucide="calendar-days" class="w-6 h-6"></i>
+          <span class="text-[10px] font-semibold">カレンダー</span>
+        </button>
+      </div>
+    </nav>
+
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- モーダル1: バーコードスキャン＆商品登録 / 編集モーダル -->
+  <!-- ========================================================= -->
+  <div id="modal-entry" class="hidden fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center">
+    <div id="modal-entry-panel" class="w-full max-w-md bg-[#F2F2F7] rounded-t-3xl sm:rounded-3xl max-h-[92vh] flex flex-col overflow-hidden animate-slide-up safe-bottom">
+      <!-- モーダルヘッダー -->
+      <div class="flex items-center justify-between px-4 py-3 bg-white border-b border-black/[0.06]">
+        <button id="btn-close-entry" type="button" class="tap-target px-2 text-[15px] text-[#007AFF] font-medium flex items-center">
+          キャンセル
+        </button>
+        <h3 id="modal-entry-title" class="text-[16px] font-bold text-[#1C1C1E]">商品登録</h3>
+        <button id="btn-save-entry" type="button" class="tap-target px-2 text-[15px] text-[#007AFF] font-bold flex items-center justify-end">
+          保存
+        </button>
+      </div>
+
+      <!-- モーダルボディ -->
+      <div class="p-4 space-y-4 overflow-y-auto">
+
+        <!-- カメラスキャナー領域（新規登録時のみ表示） -->
+        <div id="scanner-wrapper" class="bg-black rounded-2xl overflow-hidden relative min-h-[200px] flex flex-col items-center justify-center">
+          <div id="qr-reader" class="w-full"></div>
+          <!-- スキャン待機・完了時のオーバーレイ -->
+          <div id="scanner-status" class="hidden absolute inset-0 bg-black/75 flex flex-col items-center justify-center text-white p-4 text-center gap-2">
+            <i id="scanner-status-icon" data-lucide="camera-off" class="w-8 h-8 text-white/80"></i>
+            <p id="scanner-status-text" class="text-[13px] font-medium text-white/90"></p>
+            <button id="btn-restart-scan" type="button" class="mt-1 px-4 py-2 rounded-full bg-[#007AFF] text-white text-[13px] font-semibold active:opacity-80">
+              再スキャン
+            </button>
+          </div>
+        </div>
+
+        <!-- 入力フォーム -->
+        <form id="entry-form" class="space-y-3" novalidate>
+          <input type="hidden" id="input-id" />
+
+          <!-- バーコード（JAN）・商品名・鮮度・棚番号 -->
+          <div class="bg-white rounded-2xl overflow-hidden divide-y divide-black/[0.06]">
+            <div class="flex items-center px-3.5 py-2 gap-2">
+              <i data-lucide="barcode" class="w-5 h-5 text-[#8E8E93] shrink-0"></i>
+              <input
+                id="input-jan"
+                type="text"
+                inputmode="numeric"
+                placeholder="バーコード番号 (JAN)"
+                class="w-full py-2 bg-transparent outline-none text-[#1C1C1E] placeholder:text-[#C7C7CC]"
+              />
+              <!-- Open Food Facts APIから商品名を取得するボタン -->
+              <button id="btn-lookup-jan" type="button" title="JANから商品名検索" class="tap-target shrink-0 px-2.5 rounded-xl bg-[#007AFF]/10 text-[#007AFF] flex items-center justify-center active:opacity-70">
+                <i data-lucide="search" class="w-4 h-4"></i>
+              </button>
+            </div>
+
+            <!-- 商品名 -->
+            <div class="flex items-center px-3.5 py-2 gap-2">
+              <i data-lucide="package" class="w-5 h-5 text-[#8E8E93] shrink-0"></i>
+              <input
+                id="input-name"
+                type="text"
+                placeholder="商品名"
+                required
+                class="w-full py-2 bg-transparent outline-none text-[#1C1C1E] placeholder:text-[#C7C7CC]"
+              />
+            </div>
+
+            <!-- 鮮度（撤去日） -->
+            <div class="flex items-center px-3.5 py-2 gap-2">
+              <i data-lucide="calendar" class="w-5 h-5 text-[#8E8E93] shrink-0"></i>
+              <input
+                id="input-expiry"
+                type="date"
+                required
+                class="w-full py-2 bg-transparent outline-none text-[#1C1C1E]"
+              />
+            </div>
+
+            <!-- 棚番号（3桁数字・任意） -->
+            <div class="flex items-center px-3.5 py-2 gap-2">
+              <i data-lucide="hash" class="w-5 h-5 text-[#8E8E93] shrink-0"></i>
+              <input
+                id="input-shelf"
+                type="text"
+                inputmode="numeric"
+                maxlength="3"
+                placeholder="棚番号 (3桁・任意)"
+                class="w-full py-2 bg-transparent outline-none text-[#1C1C1E] placeholder:text-[#C7C7CC]"
+              />
+            </div>
+          </div>
+
+          <!-- 登録済み棚番号の選択タブ（一度追加した棚番号を保持・ワンタップ選択） -->
+          <div id="shelf-tabs-wrapper" class="hidden flex gap-2 overflow-x-auto pb-1"></div>
+
+          <!-- 編集時のみ表示：削除ボタン（CRUDのDelete） -->
+          <button id="btn-delete-entry" type="button" class="hidden w-full tap-target py-3 rounded-2xl bg-white text-[#FF3B30] font-semibold text-[15px] flex items-center justify-center gap-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] active:bg-[#FF3B30]/10">
+            <i data-lucide="trash-2" class="w-4 h-4"></i>
+            <span>この商品を削除</span>
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- トースト通知（体感UX向上用） -->
+  <div id="toast" class="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-[#1C1C1E]/90 text-white text-[13px] font-semibold shadow-lg opacity-0 transition-opacity duration-200"></div>
+
+  <script>
+    /* =========================================================================
+     * 1. PWA Manifest動的生成（単一HTMLファイルでホーム画面追加対応）
+     * ========================================================================= */
+    (function setupPWA() {
+      const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#007AFF"/><path d="M128 160h32v192h-32zm64 0h16v192h-16zm40 0h40v192h-40zm64 0h24v192h-24zm48 0h40v192h-40z" fill="#FFFFFF"/></svg>`;
+      const iconUrl = 'data:image/svg+xml;base64,' + btoa(iconSvg);
+
+      const manifest = {
+        name: '鮮度管理',
+        short_name: '鮮度管理',
+        start_url: '.',
+        display: 'standalone',
+        background_color: '#F2F2F7',
+        theme_color: '#F2F2F7',
+        icons: [{ src: iconUrl, sizes: '512x512', type: 'image/svg+xml' }]
+      };
+
+      const manifestBlob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
+      const manifestLink = document.createElement('link');
+      manifestLink.rel = 'manifest';
+      manifestLink.href = URL.createObjectURL(manifestBlob);
+      document.head.appendChild(manifestLink);
+
+      const appleIcon = document.createElement('link');
+      appleIcon.rel = 'apple-touch-icon';
+      appleIcon.href = iconUrl;
+      document.head.appendChild(appleIcon);
+    })();
+
+    /* =========================================================================
+     * 2. IndexedDB データ永続化層
+     *    - records: 登録された鮮度管理データ
+     *    - productMaster: JANコードと商品名の紐付け
+     *    - shelfMaster: 一度使用した棚番号（3桁）の保持用ストア
+     * ========================================================================= */
+    const DB_NAME = 'FreshnessManagerDB';
+    const DB_VERSION = 2;
+    let db = null;
+
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = (e) => {
+          const database = e.target.result;
+          if (!database.objectStoreNames.contains('records')) {
+            const store = database.createObjectStore('records', { keyPath: 'id' });
+            store.createIndex('expiryDate', 'expiryDate', { unique: false });
+          }
+          if (!database.objectStoreNames.contains('productMaster')) {
+            database.createObjectStore('productMaster', { keyPath: 'jan' });
+          }
+          // v1.1追加: 棚番号履歴ストア（既存データは保持）
+          if (!database.objectStoreNames.contains('shelfMaster')) {
+            database.createObjectStore('shelfMaster', { keyPath: 'code' });
+          }
+        };
+        req.onsuccess = (e) => {
+          db = e.target.result;
+          resolve(db);
+        };
+        req.onerror = (e) => reject(e.target.error);
+      });
+    }
+
+    function dbGetAll(storeName) {
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    function dbGet(storeName, key) {
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    function dbPut(storeName, data) {
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        const req = tx.objectStore(storeName).put(data);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    function dbDelete(storeName, key) {
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        const req = tx.objectStore(storeName).delete(key);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    /* =========================================================================
+     * 3. ユーティリティ関数（日付処理・XSS対策・ビープ音・トースト）
+     * ========================================================================= */
+    function formatDateYMD(date) {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      const d = String(date.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function getTodayYMD() {
+      return formatDateYMD(new Date());
+    }
+
+    function formatJapaneseDate(ymd) {
+      const [y, m, d] = ymd.split('-').map(Number);
+      const dt = new Date(y, m - 1, d);
+      const days = ['日', '月', '火', '水', '木', '金', '土'];
+      return `${m}月${d}日 (${days[dt.getDay()]})`;
+    }
+
+    // 全角数字を半角数字に変換
+    function normalizeDigits(str) {
+      return String(str ?? '').replace(/[０-９]/g, s => String.fromCharCode(s.charCodeAt(0) - 0xFEE0));
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    // スキャン成功時のビープ音（外部ファイル不要）
+    function playBeep() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = 1200;
+        gain.gain.value = 0.12;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.09);
+      } catch (_) {}
+      if (navigator.vibrate) navigator.vibrate(40);
+    }
+
+    let toastTimer = null;
+    function showToast(message) {
+      const el = document.getElementById('toast');
+      el.textContent = message;
+      el.classList.remove('opacity-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('opacity-0'), 1800);
+    }
+
+    /* =========================================================================
+     * 4. アプリ状態管理
+     * ========================================================================= */
+    const state = {
+      activeTab: 'today', // 'today' | 'calendar'
+      records: [],
+      shelves: [],        // 保持された棚番号リスト
+      calYear: new Date().getFullYear(),
+      calMonth: new Date().getMonth(), // 0-11
+      selectedDate: getTodayYMD(),
+      editingId: null
+    };
+
+    /* =========================================================================
+     * 5. 画面描画（本日撤去ビュー＆カレンダービュー＆棚番号タブ）
+     * ========================================================================= */
+    async function refreshDataAndRender() {
+      state.records = await dbGetAll('records');
+      state.records.sort((a, b) => a.expiryDate.localeCompare(b.expiryDate) || a.createdAt - b.createdAt);
+
+      // 棚番号マスタを読み込み（番号昇順で表示）
+      const shelfRows = await dbGetAll('shelfMaster');
+      state.shelves = shelfRows.map(s => s.code).sort((a, b) => a.localeCompare(b));
+
+      renderTodayView();
+      renderCalendarView();
+      lucide.createIcons();
+    }
+
+    // モーダル内の棚番号選択タブを描画
+    function renderShelfTabs() {
+      const wrapper = document.getElementById('shelf-tabs-wrapper');
+      const currentVal = document.getElementById('input-shelf').value.trim();
+
+      if (state.shelves.length === 0) {
+        wrapper.classList.add('hidden');
+        wrapper.innerHTML = '';
+        return;
+      }
+
+      wrapper.classList.remove('hidden');
+      wrapper.innerHTML = state.shelves.map(code => {
+        const isActive = currentVal === code;
+        const styleClass = isActive
+          ? 'bg-[#007AFF] text-white shadow-[0_2px_6px_rgba(0,122,255,0.3)]'
+          : 'bg-white text-[#1C1C1E] shadow-[0_1px_2px_rgba(0,0,0,0.05)]';
+        return `
+          <button
+            type="button"
+            onclick="selectShelfTab('${escapeHtml(code)}')"
+            class="tap-target shrink-0 px-3.5 py-2 rounded-full text-[13px] font-semibold transition-colors ${styleClass}"
+          >
+            棚 ${escapeHtml(code)}
+          </button>
+        `;
+      }).join('');
+    }
+
+    function selectShelfTab(code) {
+      const input = document.getElementById('input-shelf');
+      // 選択中のタブを再タップした場合は解除
+      input.value = (input.value.trim() === code) ? '' : code;
+      renderShelfTabs();
+    }
+
+    // 商品カードHTML生成
+    function createItemCardHTML(item, isOverdue = false) {
+      const isDone = item.status === 'removed';
+      const checkBg = isDone
+        ? 'bg-[#34C759] border-[#34C759] text-white'
+        : isOverdue
+          ? 'border-[#FF3B30] text-transparent'
+          : 'border-[#C7C7CC] text-transparent';
+
+      const dateBadge = isOverdue && !isDone
+        ? `<span class="px-2 py-0.5 rounded-full bg-[#FF3B30]/10 text-[#FF3B30] text-[11px] font-bold">${escapeHtml(formatJapaneseDate(item.expiryDate))}</span>`
+        : `<span class="text-[12px] text-[#8E8E93]">${escapeHtml(formatJapaneseDate(item.expiryDate))}</span>`;
+
+      const shelfBadge = item.shelf
+        ? `<span class="px-2 py-0.5 rounded-md bg-[#007AFF]/10 text-[#007AFF] text-[11px] font-bold">棚 ${escapeHtml(item.shelf)}</span>`
+        : '';
+
+      return `
+        <div class="bg-white rounded-2xl p-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] flex items-center gap-3 transition-opacity ${isDone ? 'opacity-55' : ''}">
+          <!-- ワンタップ撤去完了トグル（44px以上確保） -->
+          <button
+            type="button"
+            onclick="toggleItemStatus('${escapeHtml(item.id)}')"
+            aria-label="撤去切替"
+            class="tap-target shrink-0 flex items-center justify-center -ml-1"
+          >
+            <span class="w-7 h-7 rounded-full border-2 flex items-center justify-center transition-colors ${checkBg}">
+              <i data-lucide="check" class="w-4 h-4 stroke-[3]"></i>
+            </span>
+          </button>
+
+          <!-- カード本体タップで編集モーダルを開く -->
+          <div onclick="openEditModal('${escapeHtml(item.id)}')" class="flex-1 min-w-0 py-0.5 cursor-pointer">
+            <div class="text-[15px] font-semibold text-[#1C1C1E] truncate ${isDone ? 'line-through text-[#8E8E93]' : ''}">
+              ${escapeHtml(item.name)}
+            </div>
+            <div class="flex items-center flex-wrap gap-1.5 mt-1">
+              ${shelfBadge}
+              ${dateBadge}
+              ${item.jan ? `<span class="text-[11px] font-mono text-[#AEAEB2] truncate">${escapeHtml(item.jan)}</span>` : ''}
+            </div>
+          </div>
+
+          <i data-lucide="chevron-right" class="w-4 h-4 text-[#C7C7CC] shrink-0"></i>
+        </div>
+      `;
+    }
+
+    // ビュー1: 本日撤去リスト描画
+    function renderTodayView() {
+      const today = getTodayYMD();
+      document.getElementById('header-subtitle').textContent = formatJapaneseDate(today);
+
+      const overdue = state.records.filter(r => r.expiryDate < today && r.status !== 'removed');
+      const todayActive = state.records.filter(r => r.expiryDate === today && r.status !== 'removed');
+      const todayDone = state.records.filter(r => r.expiryDate <= today && r.status === 'removed' && (r.removedDate === today || r.expiryDate === today));
+
+      const alertCount = overdue.length + todayActive.length;
+      document.getElementById('count-alert').textContent = alertCount;
+      document.getElementById('count-done').textContent = todayDone.length;
+
+      // タブバッジ更新
+      const badge = document.getElementById('tab-badge');
+      if (alertCount > 0) {
+        badge.textContent = alertCount > 99 ? '99+' : alertCount;
+        badge.classList.remove('hidden');
+      } else {
+        badge.classList.add('hidden');
+      }
+
+      // 期限超過セクション
+      const secOverdue = document.getElementById('section-overdue');
+      const listOverdue = document.getElementById('list-overdue');
+      if (overdue.length > 0) {
+        secOverdue.classList.remove('hidden');
+        listOverdue.innerHTML = overdue.map(item => createItemCardHTML(item, true)).join('');
+      } else {
+        secOverdue.classList.add('hidden');
+        listOverdue.innerHTML = '';
+      }
+
+      // 本日撤去セクション
+      const listToday = document.getElementById('list-today');
+      if (todayActive.length > 0) {
+        listToday.innerHTML = todayActive.map(item => createItemCardHTML(item, false)).join('');
+      } else {
+        listToday.innerHTML = `
+          <div class="bg-white rounded-2xl py-8 px-4 text-center text-[#8E8E93] shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+            <i data-lucide="check-circle" class="w-8 h-8 mx-auto mb-2 text-[#34C759]/70"></i>
+            <div class="text-[14px] font-medium">本日撤去の商品はありません</div>
+          </div>
+        `;
+      }
+
+      // 撤去済みセクション
+      const secDone = document.getElementById('section-today-done');
+      const listDone = document.getElementById('list-today-done');
+      if (todayDone.length > 0) {
+        secDone.classList.remove('hidden');
+        listDone.innerHTML = todayDone.map(item => createItemCardHTML(item, false)).join('');
+      } else {
+        secDone.classList.add('hidden');
+        listDone.innerHTML = '';
+      }
+    }
+
+    // ビュー2: カレンダー描画
+    function renderCalendarView() {
+      const today = getTodayYMD();
+      const year = state.calYear;
+      const month = state.calMonth;
+
+      document.getElementById('cal-month-label').textContent = `${year}年 ${month + 1}月`;
+
+      // 日付ごとのレコード集計
+      const byDate = {};
+      for (const r of state.records) {
+        if (!byDate[r.expiryDate]) byDate[r.expiryDate] = { active: 0, done: 0 };
+        if (r.status === 'removed') byDate[r.expiryDate].done++;
+        else byDate[r.expiryDate].active++;
+      }
+
+      const firstDay = new Date(year, month, 1).getDay();
+      const daysInMonth = new Date(year, month + 1, 0).getDate();
+      const grid = document.getElementById('cal-grid');
+      let html = '';
+
+      // 前月分の空白セル
+      for (let i = 0; i < firstDay; i++) {
+        html += `<div class="h-11"></div>`;
+      }
+
+      // 各日付セル
+      for (let d = 1; d <= daysInMonth; d++) {
+        const ymd = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const isSelected = ymd === state.selectedDate;
+        const isToday = ymd === today;
+        const stats = byDate[ymd];
+
+        let dotHtml = '';
+        if (stats) {
+          if (stats.active > 0) {
+            const dotColor = ymd <= today ? 'bg-[#FF3B30]' : 'bg-[#007AFF]';
+            dotHtml = `<span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white' : dotColor}"></span>`;
+          } else if (stats.done > 0) {
+            dotHtml = `<span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white' : 'bg-[#34C759]'}"></span>`;
+          }
+        }
+
+        const btnClass = isSelected
+          ? 'bg-[#007AFF] text-white font-bold'
+          : isToday
+            ? 'bg-[#007AFF]/10 text-[#007AFF] font-bold'
+            : 'text-[#1C1C1E] active:bg-black/5';
+
+        html += `
+          <button type="button" onclick="selectCalendarDate('${ymd}')" class="h-11 flex flex-col items-center justify-center rounded-xl transition-colors ${btnClass}">
+            <span class="text-[14px] leading-none">${d}</span>
+            <div class="h-2 flex items-center justify-center mt-1">${dotHtml}</div>
+          </button>
+        `;
+      }
+      grid.innerHTML = html;
+
+      // 選択日の商品一覧を描画
+      document.getElementById('cal-selected-label').textContent = formatJapaneseDate(state.selectedDate);
+      const dayItems = state.records.filter(r => r.expiryDate === state.selectedDate);
+      const dayListEl = document.getElementById('cal-day-list');
+
+      if (dayItems.length > 0) {
+        const isPast = state.selectedDate < today;
+        dayListEl.innerHTML = dayItems.map(item => createItemCardHTML(item, isPast)).join('');
+      } else {
+        dayListEl.innerHTML = `
+          <div class="bg-white rounded-2xl py-6 px-4 text-center text-[#8E8E93] text-[13px] shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+            登録された商品はありません
+          </div>
+        `;
+      }
+    }
+
+    function selectCalendarDate(ymd) {
+      state.selectedDate = ymd;
+      renderCalendarView();
+      lucide.createIcons();
+    }
+
+    /* =========================================================================
+     * 6. CRUD操作（完了切替・保存・削除）
+     * ========================================================================= */
+    async function toggleItemStatus(id) {
+      const target = state.records.find(r => r.id === id);
+      if (!target) return;
+
+      if (target.status === 'removed') {
+        target.status = 'active';
+        target.removedDate = null;
+        showToast('未撤去に戻しました');
+      } else {
+        target.status = 'removed';
+        target.removedDate = getTodayYMD();
+        showToast('撤去完了');
+      }
+
+      await dbPut('records', target);
+      await refreshDataAndRender();
+    }
+
+    async function saveEntry() {
+      const jan = normalizeDigits(document.getElementById('input-jan').value.trim());
+      const name = document.getElementById('input-name').value.trim();
+      const expiryDate = document.getElementById('input-expiry').value;
+      const shelf = normalizeDigits(document.getElementById('input-shelf').value.trim());
+
+      // バリデーション（誤操作防止）
+      if (!name) {
+        alert('商品名を入力してください。');
+        document.getElementById('input-name').focus();
+        return;
+      }
+      if (!expiryDate) {
+        alert('鮮度（撤去日）を選択してください。');
+        document.getElementById('input-expiry').focus();
+        return;
+      }
+      if (shelf && !/^\d{3}$/.test(shelf)) {
+        alert('棚番号は3桁の数字で入力してください（例: 101）。');
+        document.getElementById('input-shelf').focus();
+        return;
+      }
+
+      try {
+        // JANコードがあればローカルマスタに保存（次回スキャン時に商品名・棚番号を自動補完）
+        if (jan) {
+          await dbPut('productMaster', { jan, name, shelf, updatedAt: Date.now() });
+        }
+        // 棚番号が入力されていれば履歴マスタに保持（タブ選択用）
+        if (shelf) {
+          await dbPut('shelfMaster', { code: shelf, updatedAt: Date.now() });
+        }
+
+        if (state.editingId) {
+          // 更新 (Update)
+          const existing = state.records.find(r => r.id === state.editingId);
+          if (existing) {
+            await dbPut('records', {
+              ...existing,
+              jan,
+              name,
+              expiryDate,
+              shelf
+            });
+            showToast('更新しました');
+          }
+        } else {
+          // 新規作成 (Create)
+          const newRecord = {
+            id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2),
+            jan,
+            name,
+            expiryDate,
+            shelf,
+            status: 'active',
+            createdAt: Date.now(),
+            removedDate: null
+          };
+          await dbPut('records', newRecord);
+          showToast('登録しました');
+        }
+
+        await closeEntryModal();
+        await refreshDataAndRender();
+      } catch (err) {
+        alert(`データの保存に失敗しました。\n理由: ${err.message || err}`);
+      }
+    }
+
+    async function deleteEntry() {
+      if (!state.editingId) return;
+      if (!confirm('この商品データを削除しますか？')) return;
+
+      try {
+        await dbDelete('records', state.editingId);
+        showToast('削除しました');
+        await closeEntryModal();
+        await refreshDataAndRender();
+      } catch (err) {
+        alert(`削除に失敗しました。\n理由: ${err.message || err}`);
+      }
+    }
+
+    /* =========================================================================
+     * 7. バーコードスキャナー制御（html5-qrcode）
+     * ========================================================================= */
+    let qrScanner = null;
+    let isScannerRunning = false;
+
+    async function startScanner() {
+      const statusBox = document.getElementById('scanner-status');
+      const statusText = document.getElementById('scanner-status-text');
+      const statusIcon = document.getElementById('scanner-status-icon');
+      statusBox.classList.add('hidden');
+
+      if (typeof Html5Qrcode === 'undefined') {
+        statusText.textContent = 'スキャナーライブラリの読み込みに失敗しました';
+        statusBox.classList.remove('hidden');
+        return;
+      }
+
+      try {
+        if (!qrScanner) {
+          qrScanner = new Html5Qrcode('qr-reader');
+        }
+        if (isScannerRunning) return;
+
+        const config = {
+          fps: 10,
+          qrbox: { width: 250, height: 110 },
+          formatsToSupport: [
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.EAN_8,
+            Html5QrcodeSupportedFormats.UPC_A,
+            Html5QrcodeSupportedFormats.CODE_128
+          ]
+        };
+
+        await qrScanner.start(
+          { facingMode: 'environment' },
+          config,
+          onBarcodeScanned,
+          () => {}
+        );
+        isScannerRunning = true;
+      } catch (err) {
+        isScannerRunning = false;
+        statusIcon.setAttribute('data-lucide', 'camera-off');
+        statusText.textContent = 'カメラを起動できません（手入力で登録可能）';
+        statusBox.classList.remove('hidden');
+        lucide.createIcons();
+      }
+    }
+
+    async function stopScanner() {
+      if (qrScanner && isScannerRunning) {
+        try {
+          await qrScanner.stop();
+          await qrScanner.clear();
+        } catch (_) {}
+        isScannerRunning = false;
+      }
+    }
+
+    // バーコード読み取り成功時の処理
+    async function onBarcodeScanned(decodedText) {
+      playBeep();
+      await stopScanner();
+
+      document.getElementById('input-jan').value = decodedText;
+
+      const statusBox = document.getElementById('scanner-status');
+      const statusText = document.getElementById('scanner-status-text');
+      const statusIcon = document.getElementById('scanner-status-icon');
+      statusIcon.setAttribute('data-lucide', 'check-circle-2');
+      statusText.textContent = `読取完了: ${decodedText}`;
+      statusBox.classList.remove('hidden');
+      lucide.createIcons();
+
+      // ローカル商品マスタから商品名・棚番号を自動補完
+      const cached = await dbGet('productMaster', decodedText);
+      const nameInput = document.getElementById('input-name');
+      if (cached && cached.name) {
+        nameInput.value = cached.name;
+        if (cached.shelf) {
+          document.getElementById('input-shelf').value = cached.shelf;
+          renderShelfTabs();
+        }
+        showToast('登録済み商品情報を自動入力');
+      } else {
+        nameInput.focus();
+      }
+    }
+
+    // Open Food Facts API による商品名検索（通信エラー可視化対応）
+    async function lookupProductByJan() {
+      const jan = normalizeDigits(document.getElementById('input-jan').value.trim());
+      if (!jan) {
+        alert('バーコード番号を入力してください。');
+        return;
+      }
+
+      const cached = await dbGet('productMaster', jan);
+      if (cached && cached.name) {
+        document.getElementById('input-name').value = cached.name;
+        if (cached.shelf) {
+          document.getElementById('input-shelf').value = cached.shelf;
+          renderShelfTabs();
+        }
+        showToast('履歴から商品情報を取得');
+        return;
+      }
+
+      showToast('商品情報を検索中...');
+      try {
+        const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(jan)}.json`);
+        if (!res.ok) {
+          throw new Error(`HTTPエラー (${res.status})`);
+        }
+        const data = await res.json();
+        const prodName = data?.product?.product_name_ja || data?.product?.product_name;
+        if (prodName) {
+          document.getElementById('input-name').value = prodName;
+          showToast('商品名を取得しました');
+        } else {
+          alert('該当する商品情報が見つかりませんでした。手動で商品名を入力してください。');
+        }
+      } catch (err) {
+        alert(`商品情報の通信取得に失敗しました。\n理由: ${err.message || 'ネットワークエラー'}`);
+      }
+    }
+
+    /* =========================================================================
+     * 8. モーダル開閉制御（外側タップで閉じる対応）
+     * ========================================================================= */
+    async function openCreateModal(defaultDate = null) {
+      state.editingId = null;
+      document.getElementById('modal-entry-title').textContent = '商品登録';
+      document.getElementById('input-id').value = '';
+      document.getElementById('input-jan').value = '';
+      document.getElementById('input-name').value = '';
+      document.getElementById('input-expiry').value = defaultDate || getTodayYMD();
+      document.getElementById('input-shelf').value = '';
+      document.getElementById('btn-delete-entry').classList.add('hidden');
+      document.getElementById('scanner-wrapper').classList.remove('hidden');
+
+      renderShelfTabs();
+      document.getElementById('modal-entry').classList.remove('hidden');
+      lucide.createIcons();
+      await startScanner();
+    }
+
+    async function openEditModal(id) {
+      const target = state.records.find(r => r.id === id);
+      if (!target) return;
+
+      state.editingId = id;
+      document.getElementById('modal-entry-title').textContent = '商品編集';
+      document.getElementById('input-id').value = target.id;
+      document.getElementById('input-jan').value = target.jan || '';
+      document.getElementById('input-name').value = target.name || '';
+      document.getElementById('input-expiry').value = target.expiryDate;
+      document.getElementById('input-shelf').value = target.shelf || '';
+      document.getElementById('btn-delete-entry').classList.remove('hidden');
+      document.getElementById('scanner-wrapper').classList.add('hidden');
+
+      renderShelfTabs();
+      document.getElementById('modal-entry').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    async function closeEntryModal() {
+      await stopScanner();
+      document.getElementById('modal-entry').classList.add('hidden');
+    }
+
+    /* =========================================================================
+     * 9. タブ切り替え＆イベントリスナー初期化
+     * ========================================================================= */
+    function switchTab(tab) {
+      state.activeTab = tab;
+      const isToday = tab === 'today';
+
+      document.getElementById('view-today').classList.toggle('hidden', !isToday);
+      document.getElementById('view-calendar').classList.toggle('hidden', isToday);
+
+      document.getElementById('tab-today').classList.toggle('text-[#007AFF]', isToday);
+      document.getElementById('tab-today').classList.toggle('text-[#8E8E93]', !isToday);
+      document.getElementById('tab-calendar').classList.toggle('text-[#007AFF]', !isToday);
+      document.getElementById('tab-calendar').classList.toggle('text-[#8E8E93]', isToday);
+
+      document.getElementById('header-title').textContent = isToday ? '本日撤去' : 'カレンダー';
+    }
+
+    function bindEvents() {
+      // タブ切り替え
+      document.getElementById('tab-today').addEventListener('click', () => switchTab('today'));
+      document.getElementById('tab-calendar').addEventListener('click', () => switchTab('calendar'));
+
+      // スキャン登録ボタン
+      document.getElementById('btn-open-scan').addEventListener('click', () => openCreateModal());
+      document.getElementById('cal-add-for-date').addEventListener('click', () => openCreateModal(state.selectedDate));
+
+      // モーダル内ボタン
+      document.getElementById('btn-close-entry').addEventListener('click', closeEntryModal);
+      document.getElementById('btn-save-entry').addEventListener('click', saveEntry);
+      document.getElementById('btn-delete-entry').addEventListener('click', deleteEntry);
+      document.getElementById('btn-restart-scan').addEventListener('click', startScanner);
+      document.getElementById('btn-lookup-jan').addEventListener('click', lookupProductByJan);
+
+      // 棚番号の手入力に合わせてタブの選択状態を同期
+      document.getElementById('input-shelf').addEventListener('input', () => renderShelfTabs());
+
+      // モーダル外タップで閉じる
+      document.getElementById('modal-entry').addEventListener('click', (e) => {
+        if (e.target.id === 'modal-entry') closeEntryModal();
+      });
+
+      // カレンダー月移動
+      document.getElementById('cal-prev').addEventListener('click', () => {
+        state.calMonth--;
+        if (state.calMonth < 0) { state.calMonth = 11; state.calYear--; }
+        renderCalendarView();
+        lucide.createIcons();
+      });
+      document.getElementById('cal-next').addEventListener('click', () => {
+        state.calMonth++;
+        if (state.calMonth > 11) { state.calMonth = 0; state.calYear++; }
+        renderCalendarView();
+        lucide.createIcons();
+      });
+      document.getElementById('cal-today-btn').addEventListener('click', () => {
+        const now = new Date();
+        state.calYear = now.getFullYear();
+        state.calMonth = now.getMonth();
+        state.selectedDate = getTodayYMD();
+        renderCalendarView();
+        lucide.createIcons();
+      });
+
+      // フォーム誤操作防止：通常Enterでの送信を防ぎ、Shift + Enterで送信
+      const form = document.getElementById('entry-form');
+      form.addEventListener('submit', (e) => e.preventDefault());
+      form.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          if (e.shiftKey) {
+            e.preventDefault();
+            saveEntry();
+          } else {
+            e.preventDefault();
+          }
+        }
+      });
+    }
+
+    // アプリ起動処理
+    window.addEventListener('DOMContentLoaded', async () => {
+      try {
+        await openDB();
+        bindEvents();
+        await refreshDataAndRender();
+      } catch (err) {
+        alert(`アプリの初期化に失敗しました。\n理由: ${err.message || err}`);
+      }
+    });
+  </script>
+</body>
+</html>
