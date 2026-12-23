@@ -108,8 +108,14 @@
           <h1 id="header-title" class="text-[22px] font-bold tracking-tight text-[#1C1C1E]">本日撤去</h1>
           <p id="header-subtitle" class="text-[13px] font-medium text-[#8E8E93] mt-0.5"></p>
         </div>
-        <!-- 視認性低めのバージョン表記 -->
-        <span class="text-[10px] font-medium text-gray-400/50 tracking-wider select-none">v1.2</span>
+        <div class="flex items-center gap-1">
+          <!-- 視認性低めのバージョン表記 -->
+          <span class="text-[10px] font-medium text-gray-400/50 tracking-wider select-none">v1.3</span>
+          <!-- v1.3追加: オンボーディング起動用ヒントボタン -->
+          <button id="btn-open-help" type="button" aria-label="使い方ヒント" class="tap-target flex items-center justify-center rounded-full text-[#007AFF] active:bg-black/5 -mr-2">
+            <i data-lucide="help-circle" class="w-5 h-5"></i>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -359,6 +365,45 @@
     </div>
   </div>
 
+  <!-- ========================================================= -->
+  <!-- モーダル2: 機能オンボーディング（v1.3追加・ヒントボタン起動） -->
+  <!-- ========================================================= -->
+  <div id="modal-onboarding" class="hidden fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center">
+    <div class="w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl overflow-hidden animate-slide-up safe-bottom">
+      <!-- 上部閉じるボタン -->
+      <div class="flex items-center justify-between px-4 pt-3 pb-1">
+        <span id="onboarding-step-count" class="text-[12px] font-semibold text-[#8E8E93] pl-2">1 / 4</span>
+        <button id="btn-close-onboarding" type="button" aria-label="閉じる" class="tap-target flex items-center justify-center rounded-full text-[#8E8E93] active:bg-black/5">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- ステップ本体 -->
+      <div class="px-7 pt-2 pb-6 text-center space-y-4">
+        <div id="onboarding-icon-wrap" class="w-16 h-16 mx-auto rounded-2xl flex items-center justify-center">
+          <i id="onboarding-icon" data-lucide="scan-barcode" class="w-8 h-8"></i>
+        </div>
+        <div class="space-y-2">
+          <h3 id="onboarding-title" class="text-[19px] font-bold text-[#1C1C1E] tracking-tight"></h3>
+          <p id="onboarding-desc" class="text-[14px] leading-relaxed text-[#636366]"></p>
+        </div>
+
+        <!-- ドットインジケーター -->
+        <div id="onboarding-dots" class="flex items-center justify-center gap-2 pt-2"></div>
+
+        <!-- ナビゲーションボタン -->
+        <div class="flex items-center gap-2.5 pt-2">
+          <button id="btn-onboarding-prev" type="button" class="tap-target flex-1 py-3 rounded-2xl bg-[#F2F2F7] text-[#1C1C1E] text-[15px] font-semibold active:opacity-75 transition-opacity">
+            戻る
+          </button>
+          <button id="btn-onboarding-next" type="button" class="tap-target flex-1 py-3 rounded-2xl bg-[#007AFF] text-white text-[15px] font-bold active:opacity-85 transition-opacity">
+            次へ
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- トースト通知（体感UX向上用） -->
   <div id="toast" class="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-[#1C1C1E]/90 text-white text-[13px] font-semibold shadow-lg opacity-0 transition-opacity duration-200"></div>
 
@@ -534,7 +579,8 @@
       calYear: new Date().getFullYear(),
       calMonth: new Date().getMonth(), // 0-11
       selectedDate: getTodayYMD(),
-      editingId: null
+      editingId: null,
+      onboardingIndex: 0  // v1.3追加: オンボーディングの現在ステップ
     };
 
     /* =========================================================================
@@ -1059,6 +1105,74 @@
     }
 
     /* =========================================================================
+     * 5.8. オンボーディング制御（v1.3追加・ヒントボタンから起動）
+     * ========================================================================= */
+    const ONBOARDING_STEPS = [
+      {
+        icon: 'scan-barcode',
+        iconBg: 'bg-[#007AFF]/10 text-[#007AFF]',
+        title: 'バーコードで簡単登録',
+        desc: '画面下の中央ボタンからJANを読み取り、商品名・撤去日・3桁の棚番号をすばやく登録できます。'
+      },
+      {
+        icon: 'clipboard-check',
+        iconBg: 'bg-[#34C759]/10 text-[#34C759]',
+        title: '本日撤去をワンタップ管理',
+        desc: '当日撤去や期限超過の商品を自動表示。左の丸をタップするだけで撤去済みに切り替えられます。'
+      },
+      {
+        icon: 'calendar-days',
+        iconBg: 'bg-[#FF9500]/10 text-[#FF9500]',
+        title: 'カレンダー確認＆画像保存',
+        desc: '日付ごとの撤去予定を一覧で確認できます。「画像保存」からスマホで見やすい画像を書き出せます。'
+      },
+      {
+        icon: 'hash',
+        iconBg: 'bg-[#AF52DE]/10 text-[#AF52DE]',
+        title: '棚番号・商品名の自動記憶',
+        desc: '一度登録したJANや棚番号は端末に記憶され、次回からワンタップ補完。カードタップで編集・削除できます。'
+      }
+    ];
+
+    function renderOnboardingStep() {
+      const step = ONBOARDING_STEPS[state.onboardingIndex];
+      const total = ONBOARDING_STEPS.length;
+
+      document.getElementById('onboarding-step-count').textContent = `${state.onboardingIndex + 1} / ${total}`;
+      document.getElementById('onboarding-title').textContent = step.title;
+      document.getElementById('onboarding-desc').textContent = step.desc;
+
+      const iconWrap = document.getElementById('onboarding-icon-wrap');
+      iconWrap.className = `w-16 h-16 mx-auto rounded-2xl flex items-center justify-center ${step.iconBg}`;
+      iconWrap.innerHTML = `<i data-lucide="${step.icon}" class="w-8 h-8"></i>`;
+
+      // ドットインジケーター描画
+      const dotsEl = document.getElementById('onboarding-dots');
+      dotsEl.innerHTML = ONBOARDING_STEPS.map((_, idx) => {
+        const active = idx === state.onboardingIndex;
+        return `<span class="h-2 rounded-full transition-all ${active ? 'w-5 bg-[#007AFF]' : 'w-2 bg-[#D1D1D6]'}"></span>`;
+      }).join('');
+
+      // 戻る・次へボタン状態制御
+      const prevBtn = document.getElementById('btn-onboarding-prev');
+      const nextBtn = document.getElementById('btn-onboarding-next');
+      prevBtn.classList.toggle('hidden', state.onboardingIndex === 0);
+      nextBtn.textContent = (state.onboardingIndex === total - 1) ? '閉じる' : '次へ';
+
+      lucide.createIcons();
+    }
+
+    function openOnboarding() {
+      state.onboardingIndex = 0;
+      renderOnboardingStep();
+      document.getElementById('modal-onboarding').classList.remove('hidden');
+    }
+
+    function closeOnboarding() {
+      document.getElementById('modal-onboarding').classList.add('hidden');
+    }
+
+    /* =========================================================================
      * 6. CRUD操作（完了切替・保存・削除）
      * ========================================================================= */
     async function toggleItemStatus(id) {
@@ -1363,6 +1477,27 @@
       document.getElementById('cal-add-for-date').addEventListener('click', () => openCreateModal(state.selectedDate));
       // v1.2追加: 選択日の画像保存ボタン
       document.getElementById('cal-download-img').addEventListener('click', downloadSelectedDateImage);
+
+      // v1.3追加: ヒントボタン＆オンボーディングモーダル制御
+      document.getElementById('btn-open-help').addEventListener('click', openOnboarding);
+      document.getElementById('btn-close-onboarding').addEventListener('click', closeOnboarding);
+      document.getElementById('btn-onboarding-prev').addEventListener('click', () => {
+        if (state.onboardingIndex > 0) {
+          state.onboardingIndex--;
+          renderOnboardingStep();
+        }
+      });
+      document.getElementById('btn-onboarding-next').addEventListener('click', () => {
+        if (state.onboardingIndex < ONBOARDING_STEPS.length - 1) {
+          state.onboardingIndex++;
+          renderOnboardingStep();
+        } else {
+          closeOnboarding();
+        }
+      });
+      document.getElementById('modal-onboarding').addEventListener('click', (e) => {
+        if (e.target.id === 'modal-onboarding') closeOnboarding();
+      });
 
       // モーダル内ボタン
       document.getElementById('btn-close-entry').addEventListener('click', closeEntryModal);
