@@ -109,7 +109,7 @@
           <p id="header-subtitle" class="text-[13px] font-medium text-[#8E8E93] mt-0.5"></p>
         </div>
         <!-- 視認性低めのバージョン表記 -->
-        <span class="text-[10px] font-medium text-gray-400/50 tracking-wider select-none">v1.1</span>
+        <span class="text-[10px] font-medium text-gray-400/50 tracking-wider select-none">v1.2</span>
       </div>
     </header>
 
@@ -209,10 +209,17 @@
         <div class="space-y-2">
           <div class="flex items-center justify-between px-1">
             <h2 id="cal-selected-label" class="text-[14px] font-bold text-[#1C1C1E]"></h2>
-            <button id="cal-add-for-date" class="tap-target px-3 flex items-center gap-1 text-[13px] font-semibold text-[#007AFF] rounded-xl active:bg-black/5">
-              <i data-lucide="plus" class="w-4 h-4"></i>
-              <span>登録</span>
-            </button>
+            <div class="flex items-center gap-1">
+              <!-- v1.2追加: 選択日の鮮度管理リストを画像保存するシンプルボタン -->
+              <button id="cal-download-img" type="button" class="tap-target px-3 flex items-center gap-1 text-[13px] font-semibold text-[#007AFF] rounded-xl active:bg-black/5 transition-opacity">
+                <i data-lucide="download" class="w-4 h-4"></i>
+                <span>画像保存</span>
+              </button>
+              <button id="cal-add-for-date" type="button" class="tap-target px-3 flex items-center gap-1 text-[13px] font-semibold text-[#007AFF] rounded-xl active:bg-black/5">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                <span>登録</span>
+              </button>
+            </div>
           </div>
           <div id="cal-day-list" class="space-y-2"></div>
         </div>
@@ -751,6 +758,12 @@
       const dayItems = state.records.filter(r => r.expiryDate === state.selectedDate);
       const dayListEl = document.getElementById('cal-day-list');
 
+      // 商品が0件のときは画像保存ボタンを控えめに表示
+      const downloadBtn = document.getElementById('cal-download-img');
+      if (downloadBtn) {
+        downloadBtn.classList.toggle('opacity-35', dayItems.length === 0);
+      }
+
       if (dayItems.length > 0) {
         const isPast = state.selectedDate < today;
         dayListEl.innerHTML = dayItems.map(item => createItemCardHTML(item, isPast)).join('');
@@ -767,6 +780,282 @@
       state.selectedDate = ymd;
       renderCalendarView();
       lucide.createIcons();
+    }
+
+    /* =========================================================================
+     * 5.5. 選択日の鮮度管理スケジュール画像生成＆ダウンロード（v1.2追加）
+     *      - スマホ閲覧に最適な横幅1080pxの高精細縦長PNGを生成
+     *      - iPhone / Android両対応（Web Share API優先 → 非対応時は直接ダウンロード）
+     * ========================================================================= */
+    // 角丸矩形を描画するヘルパー関数
+    function drawRoundedRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    // 長い商品名を最大幅に合わせて折り返すヘルパー関数（最大2行）
+    function wrapTextLines(ctx, text, maxWidth, maxLines = 2) {
+      const chars = Array.from(String(text || ''));
+      const lines = [];
+      let current = '';
+
+      for (const ch of chars) {
+        const test = current + ch;
+        if (ctx.measureText(test).width > maxWidth && current.length > 0) {
+          lines.push(current);
+          current = ch;
+          if (lines.length === maxLines - 1) break;
+        } else {
+          current = test;
+        }
+      }
+
+      if (lines.length === maxLines - 1) {
+        // 最終行に入りきらない場合は末尾を「…」で省略
+        const usedLen = lines.join('').length;
+        let rest = chars.slice(usedLen).join('');
+        if (ctx.measureText(rest).width > maxWidth) {
+          while (rest.length > 0 && ctx.measureText(rest + '…').width > maxWidth) {
+            rest = rest.slice(0, -1);
+          }
+          rest += '…';
+        }
+        lines.push(rest);
+      } else if (current) {
+        lines.push(current);
+      }
+      return lines;
+    }
+
+    // Canvasでスマホ向けスケジュール画像を生成してBlobを返す
+    function generateScheduleImageBlob(ymd, items) {
+      return new Promise((resolve, reject) => {
+        const W = 1080; // スマホ閲覧に最適な高解像度幅
+        const PADDING = 48;
+        const CARD_W = W - PADDING * 2;
+        const HEADER_H = 220;
+        const FOOTER_H = 88;
+        const CARD_GAP = 22;
+
+        // 棚番号順（未設定は後ろ）→ 登録順で並べて見やすく整理
+        const sortedItems = [...items].sort((a, b) => {
+          const sa = a.shelf || '9999';
+          const sb = b.shelf || '9999';
+          return sa.localeCompare(sb) || a.createdAt - b.createdAt;
+        });
+
+        const fontBase = '-apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
+
+        // 計測用コンテキストで各カードの高さを事前計算
+        const measureCanvas = document.createElement('canvas');
+        const mCtx = measureCanvas.getContext('2d');
+        mCtx.font = `700 36px ${fontBase}`;
+
+        const cardLayouts = sortedItems.map(item => {
+          const textMaxW = CARD_W - 140;
+          const lines = wrapTextLines(mCtx, item.name, textMaxW, 2);
+          const hasMeta = Boolean(item.shelf || item.jan);
+          const cardH = 44 + (lines.length * 48) + (hasMeta ? 46 : 0) + 32;
+          return { item, lines, cardH };
+        });
+
+        const listTotalH = cardLayouts.reduce((sum, l) => sum + l.cardH, 0) + Math.max(0, cardLayouts.length - 1) * CARD_GAP;
+        const H = Math.max(640, HEADER_H + listTotalH + FOOTER_H);
+
+        const canvas = document.createElement('canvas');
+        canvas.width = W;
+        canvas.height = H;
+        const ctx = canvas.getContext('2d');
+
+        // 背景（iOSライトモード背景色）
+        ctx.fillStyle = '#F2F2F7';
+        ctx.fillRect(0, 0, W, H);
+
+        // ヘッダー日付・タイトル描画
+        const [y] = ymd.split('-');
+        const dateTitle = `${y}年 ${formatJapaneseDate(ymd)}`;
+        const activeCount = sortedItems.filter(i => i.status !== 'removed').length;
+        const doneCount = sortedItems.length - activeCount;
+
+        ctx.fillStyle = '#8E8E93';
+        ctx.font = `600 28px ${fontBase}`;
+        ctx.fillText('鮮度管理スケジュール', PADDING, 76);
+
+        ctx.fillStyle = '#1C1C1E';
+        ctx.font = `800 54px ${fontBase}`;
+        ctx.fillText(dateTitle, PADDING, 144);
+
+        // 件数サマリーピル
+        let pillX = PADDING;
+        const pillY = 166;
+        const drawSummaryPill = (label, bgColor, textColor) => {
+          ctx.font = `700 26px ${fontBase}`;
+          const tw = ctx.measureText(label).width;
+          const pw = tw + 36;
+          drawRoundedRect(ctx, pillX, pillY, pw, 44, 22);
+          ctx.fillStyle = bgColor;
+          ctx.fill();
+          ctx.fillStyle = textColor;
+          ctx.fillText(label, pillX + 18, pillY + 31);
+          pillX += pw + 14;
+        };
+
+        drawSummaryPill(`全 ${sortedItems.length}件`, 'rgba(0, 122, 255, 0.12)', '#007AFF');
+        if (activeCount > 0) {
+          drawSummaryPill(`未撤去 ${activeCount}件`, 'rgba(255, 59, 48, 0.12)', '#FF3B30');
+        }
+        if (doneCount > 0) {
+          drawSummaryPill(`撤去済 ${doneCount}件`, 'rgba(52, 199, 89, 0.14)', '#248A3D');
+        }
+
+        // 各商品カード描画
+        let curY = HEADER_H + 16;
+        for (const layout of cardLayouts) {
+          const { item, lines, cardH } = layout;
+          const isDone = item.status === 'removed';
+
+          // カード背景＋うっすら影
+          ctx.save();
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.05)';
+          ctx.shadowBlur = 12;
+          ctx.shadowOffsetY = 4;
+          drawRoundedRect(ctx, PADDING, curY, CARD_W, cardH, 28);
+          ctx.fillStyle = isDone ? '#FAFAFC' : '#FFFFFF';
+          ctx.fill();
+          ctx.restore();
+
+          // 左側ステータス丸アイコン
+          const circleX = PADDING + 50;
+          const circleY = curY + cardH / 2;
+          ctx.beginPath();
+          ctx.arc(circleX, circleY, 22, 0, Math.PI * 2);
+          if (isDone) {
+            ctx.fillStyle = '#34C759';
+            ctx.fill();
+            // チェックマーク
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.lineWidth = 5;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            ctx.moveTo(circleX - 9, circleY);
+            ctx.lineTo(circleX - 2, circleY + 7);
+            ctx.lineTo(circleX + 10, circleY - 7);
+            ctx.stroke();
+          } else {
+            ctx.strokeStyle = '#C7C7CC';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+          }
+
+          // 商品名テキスト
+          const textX = PADDING + 100;
+          let textY = curY + 56;
+          ctx.font = `700 36px ${fontBase}`;
+          ctx.fillStyle = isDone ? '#8E8E93' : '#1C1C1E';
+
+          for (const line of lines) {
+            ctx.fillText(line, textX, textY);
+            if (isDone) {
+              // 撤去済みの取り消し線
+              const lw = ctx.measureText(line).width;
+              ctx.strokeStyle = '#8E8E93';
+              ctx.lineWidth = 3;
+              ctx.beginPath();
+              ctx.moveTo(textX, textY - 12);
+              ctx.lineTo(textX + lw, textY - 12);
+              ctx.stroke();
+            }
+            textY += 48;
+          }
+
+          // メタ情報（棚番号バッジ・JANコード）
+          let metaX = textX;
+          const metaY = textY + 2;
+          if (item.shelf) {
+            const shelfLabel = `棚 ${item.shelf}`;
+            ctx.font = `700 24px ${fontBase}`;
+            const sw = ctx.measureText(shelfLabel).width + 26;
+            drawRoundedRect(ctx, metaX, metaY - 26, sw, 36, 10);
+            ctx.fillStyle = isDone ? 'rgba(142, 142, 147, 0.14)' : 'rgba(0, 122, 255, 0.12)';
+            ctx.fill();
+            ctx.fillStyle = isDone ? '#8E8E93' : '#007AFF';
+            ctx.fillText(shelfLabel, metaX + 13, metaY);
+            metaX += sw + 16;
+          }
+          if (item.jan) {
+            ctx.font = `500 24px ui-monospace, SFMono-Regular, Menlo, monospace`;
+            ctx.fillStyle = '#AEAEB2';
+            ctx.fillText(item.jan, metaX, metaY);
+          }
+
+          curY += cardH + CARD_GAP;
+        }
+
+        // フッター（出力日時）
+        const now = new Date();
+        const stamp = `出力: ${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        ctx.fillStyle = '#AEAEB2';
+        ctx.font = `500 22px ${fontBase}`;
+        ctx.textAlign = 'right';
+        ctx.fillText(stamp, W - PADDING, H - 32);
+
+        canvas.toBlob((blob) => {
+          if (blob) resolve(blob);
+          else reject(new Error('画像の生成に失敗しました'));
+        }, 'image/png');
+      });
+    }
+
+    // 選択日の画像をスマホ（iPhone / Android）へ保存・ダウンロード
+    async function downloadSelectedDateImage() {
+      const ymd = state.selectedDate;
+      const dayItems = state.records.filter(r => r.expiryDate === ymd);
+
+      if (dayItems.length === 0) {
+        showToast('登録された商品がありません');
+        return;
+      }
+
+      showToast('画像を作成中...');
+      try {
+        const blob = await generateScheduleImageBlob(ymd, dayItems);
+        const fileName = `鮮度管理_${ymd}.png`;
+        const file = new File([blob], fileName, { type: 'image/png' });
+
+        // iPhone / Androidのネイティブ共有シート対応時は「画像を保存」等で直接保存可能
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          try {
+            await navigator.share({
+              files: [file],
+              title: `鮮度管理 ${formatJapaneseDate(ymd)}`
+            });
+            showToast('画像を出力しました');
+            return;
+          } catch (shareErr) {
+            // ユーザーが共有シートをキャンセルした場合は何もしない
+            if (shareErr && shareErr.name === 'AbortError') return;
+          }
+        }
+
+        // 非対応ブラウザ・PC向け: 直接PNGダウンロード
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 3000);
+        showToast('画像をダウンロードしました');
+      } catch (err) {
+        alert(`画像の保存に失敗しました。\n理由: ${err.message || err}`);
+      }
     }
 
     /* =========================================================================
@@ -1072,6 +1361,8 @@
       // スキャン登録ボタン
       document.getElementById('btn-open-scan').addEventListener('click', () => openCreateModal());
       document.getElementById('cal-add-for-date').addEventListener('click', () => openCreateModal(state.selectedDate));
+      // v1.2追加: 選択日の画像保存ボタン
+      document.getElementById('cal-download-img').addEventListener('click', downloadSelectedDateImage);
 
       // モーダル内ボタン
       document.getElementById('btn-close-entry').addEventListener('click', closeEntryModal);
